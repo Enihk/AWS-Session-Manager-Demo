@@ -19,13 +19,13 @@ sudo xattr -r -d com.apple.quarantine /usr/local/bin/session-manager-plugin
 
 ## 2. Architecture
 
-![Architecture Diagram](https://images/Architecture-nat.png)
+![Architecture Diagram](images/Architecture-nat.png)
 
 VPC with 3 public subnets + IGW + NAT Gateway in public subnet 1; 3 private subnets each with their own route table (`0.0.0.0/0` → NAT); 3 EC2 instances.
 
 ## 3. Traffic Flow
 
-![Traffic Flow Diagram](https://images/Traffic-nat.png)
+![Traffic Flow Diagram](images/Traffic-nat.png)
 
 The instance initiates the connection outbound (TCP 443). NAT/IGW are on the instance's outbound path only — nothing is exposed inbound.
 
