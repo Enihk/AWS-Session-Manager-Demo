@@ -1,58 +1,35 @@
-# AWS SSM Session Manager — VPC Endpoint Scenario
+# AWS SSM Session Manager — NAT Gateway Scenario
 
-Connect to **private EC2 instances with no NAT Gateway and no Internet Gateway** using
-AWS Systems Manager Session Manager over **VPC interface endpoints**.
+Connect to **private EC2 instances through a NAT Gateway** using AWS Systems Manager Session Manager. Instances have **no public IP and no inbound access** — the SSM Agent dials *out* through the NAT Gateway to the public SSM endpoints.
 
 - **Region:** `ap-southeast-1`
 - **VPC:** 1 VPC, 3 public subnets, 3 private subnets, 3 private Ubuntu instances
-- **Egress path:** AWS PrivateLink only — the instances never touch the internet
+- **Egress:** EC2 → NAT Gateway (public subnet 1) → Internet Gateway → public SSM endpoint
 
----
+## 1. Install the Session Manager Plugin
 
-## 1. Install the Session Manager Plugin on your laptop
-
-The AWS CLI can talk to the SSM service, but it needs the **Session Manager plugin**
-to open an interactive shell. Install it first.
-
-### macOS (Apple Silicon)
-
+### macOS (Homebrew — recommended)
 ```bash
-curl "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/mac_arm64/session-manager-plugin.pkg" -o "session-manager-plugin.pkg"
-sudo installer -pkg session-manager-plugin.pkg -target /
-sudo ln -sf /usr/local/sessionmanagerplugin/bin/session-manager-plugin /usr/local/bin/session-manager-plugin
-rm -rf session-manager-plugin.pkg
+brew install --cask session-manager-plugin
+
+# If macOS blocks it:
+sudo xattr -r -d com.apple.quarantine /usr/local/bin/session-manager-plugin
 ```
 
-### Verify
-
-```bash
-session-manager-plugin
-# -> The Session Manager plugin is installed successfully.
-```
-
----
 
 ## 2. Architecture
 
-![Architecture — VPC endpoint scenario](images/architecture.png)
+![Architecture Diagram](https://images/architecture.png)
 
+VPC with 3 public subnets + IGW + NAT Gateway in public subnet 1; 3 private subnets each with their own route table (`0.0.0.0/0` → NAT); 3 EC2 instances.
 
----
+## 3. Traffic Flow
 
-## 3. How traffic flows (SSM via VPC endpoints)
+![Traffic Flow Diagram](https://images/traffic.png)
 
-![Traffic flow — VPC endpoint scenario](images/traffic.png)
+The instance initiates the connection outbound (TCP 443). NAT/IGW are on the instance's outbound path only — nothing is exposed inbound.
 
-Two **separate** connections meet inside the SSM service — user traffic never
-enters the VPC.
-
-
-**Security groups (least privilege):**
-
-- `session_manager_sg` (on EC2): egress 443 → **referenced** `vpc_endpoint_sg` (not `0.0.0.0/0`)
-- `vpc_endpoint_sg` (on the 3 endpoints): ingress 443 from the VPC CIDR; egress all (for the endpoint backend)
-
----
+> **Requirement:** Every private route table must have `0.0.0.0/0` → NAT, otherwise SSM Agent cannot reach the public endpoints (`TargetNotConnected`).
 
 ## 4. Deploy
 
@@ -62,70 +39,36 @@ terraform plan
 terraform apply
 ```
 
----
-
-## 5. Terraform Outputs
-
-After `apply`, Terraform prints something like:
+## 5. Outputs
 
 ```text
-instance_ids = {
-  "private-1" = "i-0dc8645c2ba4013ac"
-  "private-2" = "i-039a8df4d71a26720"
-  "private-3" = "i-063151766d16a25c1"
+instance_ids = { 
+  "private-1" = "i-...", 
+  "private-2" = "i-...", 
+  "private-3" = "i-..." 
 }
-
 ssm_connect_commands = [
-  "aws ssm start-session --target i-0dc8645cxxxxxxxxx --region ap-southeast-1",
-  "aws ssm start-session --target i-039a8df4xxxxxxxxx --region ap-southeast-1",
-  "aws ssm start-session --target i-06315176xxxxxxxxx --region ap-southeast-1",
+  "aws ssm start-session --target i-... --region ap-southeast-1",
+  ...
 ]
-
-ssm_role_arn     = "arn:aws:iam::xxxxxxxxxxxx:role/ssm-lab-session-manager-role"
-vpc_id           = "vpc-xxxxxxxxxxxxxxxxx"
-private_subnet_ids = ["subnet-aaa", "subnet-bbb", "subnet-ccc"]
+nat_gateway_id = "nat-..."
 ```
 
----
+## 6. Connect
 
-## 6. Connect to your private EC2 instances
-
-> **Multiple AWS profiles?** Add `--profile <name>` to every command.
-
-### Instance 1
+Multiple AWS profiles? Add `--profile <name>`.
 
 ```bash
-aws ssm start-session --target i-0dc8645cxxxxxxxxx --region ap-southeast-1
+aws ssm start-session --target <instance-id> --region ap-southeast-1
 ```
 
+Example session output:
 ```text
-Starting session with SessionId: you@example.com-7u95alc4od36lkd9hi7rk4xku4
+Starting session with SessionId: you@example.com-...
 $ ip addr
-1: lo: <LOOPBACK,UP,LOWER_UP> ...
-2: enX0: <BROADCAST,MULTICAST,UP,LOWER_UP> ...
-    inet 10.0.11.25/24 metric 100 brd 10.0.11.255 scope global dynamic enX0
+    inet 10.0.11.25/24 ... enX0
 $ hostname
 ip-10-0-11-25
 ```
 
-### Instance 2
-
-```bash
-aws ssm start-session --target i-039a8df4xxxxxxxxx --region ap-southeast-1
-```
-
-```text
-Starting session with SessionId: you@example.com-6fenrzlcba4qvag3ecg9gnipxi
-$ ip addr
-...
-    inet 10.0.12.248/24 metric 100 brd 10.0.12.255 scope global dynamic enX0
-```
-
-### Instance 3
-
-```bash
-aws ssm start-session --target i-06315176xxxxxxxxx --region ap-southeast-1
-```
-
-**No SSH key pair and no inbound security-group rule is used** — access is entirely
-through Session Manager.
+No SSH key pair and no inbound security-group rule is used.

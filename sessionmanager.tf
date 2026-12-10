@@ -28,68 +28,23 @@ resource "aws_iam_instance_profile" "session_manager_profile" {
 }
 
 #############################################################
-# Security Groups (least privilege)
+# Security Group for Session Manager (NAT scenario)
 #############################################################
-
-# SG attached to EC2 instances
 resource "aws_security_group" "session_manager_sg" {
   name        = "${var.project_name}-session-manager-sg"
-  description = "SG for EC2 instances using Session Manager via VPC endpoints"
+  description = "SG for EC2 instances using Session Manager via NAT"
   vpc_id      = aws_vpc.main.id
   tags        = { Name = "${var.project_name}-session-manager-sg" }
 }
 
-# SG attached to the interface endpoints
-resource "aws_security_group" "vpc_endpoint_sg" {
-  name        = "${var.project_name}-vpc-endpoint-sg"
-  description = "SG for SSM interface endpoints"
-  vpc_id      = aws_vpc.main.id
-  tags        = { Name = "${var.project_name}-vpc-endpoint-sg" }
-}
-
-# EC2 -> endpoints: only HTTPS 443, referenced by SG (not 0.0.0.0/0)
-resource "aws_vpc_security_group_egress_rule" "sm_https_to_endpoints" {
-  security_group_id            = aws_security_group.session_manager_sg.id
-  referenced_security_group_id = aws_security_group.vpc_endpoint_sg.id
-  from_port                    = 443
-  to_port                      = 443
-  ip_protocol                  = "tcp"
-  description                  = "HTTPS outbound to SSM VPC endpoints only"
-}
-
-# Endpoints <- VPC: only HTTPS 443 from the VPC CIDR
-resource "aws_vpc_security_group_ingress_rule" "vpce_https_in" {
-  security_group_id = aws_security_group.vpc_endpoint_sg.id
-  cidr_ipv4         = var.vpc_cidr
+# Least privilege possible over NAT: HTTPS 443 only
+resource "aws_vpc_security_group_egress_rule" "sm_https_egress" {
+  security_group_id = aws_security_group.session_manager_sg.id
+  cidr_ipv4         = "0.0.0.0/0"
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
-  description       = "HTTPS from VPC for Session Manager"
-}
+  description       = "HTTPS outbound to AWS SSM public endpoints via NAT"
 
-# Endpoint ENIs need outbound to reach the AWS service backend
-resource "aws_vpc_security_group_egress_rule" "vpce_all_out" {
-  security_group_id = aws_security_group.vpc_endpoint_sg.id
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
-  description       = "All outbound for VPC endpoint functionality"
-}
-
-#############################################################
-# VPC Interface Endpoints for SSM
-#############################################################
-locals {
-  ssm_endpoints = ["ssm", "ssmmessages", "ec2messages"]
-}
-
-resource "aws_vpc_endpoint" "ssm" {
-  for_each            = toset(local.ssm_endpoints)
-  vpc_id              = aws_vpc.main.id
-  service_name        = "com.amazonaws.${var.aws_region}.${each.key}"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = aws_subnet.private[*].id
-  security_group_ids  = [aws_security_group.vpc_endpoint_sg.id]
-  private_dns_enabled = true # <------Here 
-
-  tags = { Name = "${var.project_name}-${each.key}-endpoint" }
+  tags = { Name = "${var.project_name}-sm-https-egress" }
 }
